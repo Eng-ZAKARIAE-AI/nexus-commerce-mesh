@@ -1,0 +1,218 @@
+name: fulfil
+x-health: &health
+  interval: 5s
+  timeout: 4s
+  retries: 20
+  start_period: 15s
+x-pg: &pg
+  image: postgres:16.11-alpine
+  user: "70:70"
+  mem_limit: 256m
+  healthcheck:
+    <<: *health
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+x-init: &init ./infra/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+
+services:
+  orders-db:
+    <<: *pg
+    environment: {POSTGRES_USER: orders, POSTGRES_DB: orders, POSTGRES_PASSWORD: "${ORDERS_DB:?run make up}"}
+    volumes: [*init, "orders:/var/lib/postgresql/data"]
+  inventory-db:
+    <<: *pg
+    environment: {POSTGRES_USER: inventory, POSTGRES_DB: inventory, POSTGRES_PASSWORD: "${INVENTORY_DB:?run make up}"}
+    volumes: [*init, "inventory:/var/lib/postgresql/data"]
+  payment-db:
+    <<: *pg
+    environment: {POSTGRES_USER: payments, POSTGRES_DB: payments, POSTGRES_PASSWORD: "${PAYMENT_DB:?run make up}"}
+    volumes: [*init, "payments:/var/lib/postgresql/data"]
+
+  mongo:
+    image: mongo:7.0.26
+    user: "999:999"
+    mem_limit: 768m
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: fulfil
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?run make up}
+      MONGO_KEY: ${MONGO_KEY:?run make up}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        umask 077
+        echo "$$MONGO_KEY" > /tmp/rs.key
+        exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/rs.key --wiredTigerCacheSizeGB 0.25
+    volumes: ["mongo:/data/db", "./infra/mongo.js:/mongo.js:ro"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "mongosh", "--quiet", "/mongo.js"]
+      timeout: 10s
+
+  kafka:
+    image: confluentinc/cp-kafka:7.8.2
+    user: "1000:1000"
+    mem_limit: 1100m
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes: ["kafka:/var/lib/kafka/data"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9092"]
+
+  registry:
+    image: confluentinc/cp-schema-registry:7.8.2
+    user: "1000:1000"
+    mem_limit: 768m
+    depends_on:
+      kafka: {condition: service_healthy}
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:9092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 1
+      SCHEMA_REGISTRY_HEAP_OPTS: -Xms128m -Xmx384m
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/subjects"]
+
+  consul:
+    image: hashicorp/consul:1.21.5
+    user: "100:1000"
+    mem_limit: 192m
+    entrypoint: ["consul", "agent"]
+    command: ["-server", "-bootstrap-expect=1", "-node=fulfil", "-client=0.0.0.0", "-data-dir=/consul/data", "-ui"]
+    ports: ["127.0.0.1:8500:8500"]
+    volumes: ["consul:/consul/data"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "consul", "operator", "raft", "list-peers"]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    user: "1000:0"
+    mem_limit: 1024m
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HOSTNAME: http://localhost:8080
+      KC_HEALTH_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      CUSTOMER_PASSWORD: ${CUSTOMER_PASSWORD:?run make up}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?run make up}
+    volumes: ["./infra/realm.json:/opt/keycloak/data/import/fulfil-realm.json:ro"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+
+  traefik:
+    image: traefik:v3.6.2
+    user: "65534:65534"
+    mem_limit: 128m
+    depends_on:
+      consul: {condition: service_healthy}
+    command:
+      - --providers.consulcatalog.endpoint.address=consul:8500
+      - --providers.consulcatalog.exposedbydefault=false
+      - --providers.consulcatalog.refreshinterval=3s
+      - --providers.file.filename=/etc/traefik/limits.yml
+      - --entrypoints.web.address=:8080
+      - --entrypoints.web.http.middlewares=limit@file
+      - --entrypoints.websecure.address=:8443
+      - --entrypoints.websecure.http.tls=true
+      - --entrypoints.websecure.http.middlewares=limit@file
+      - --entrypoints.probe.address=:8082
+      - --ping.entrypoint=probe
+    volumes: ["./infra/limits.yml:/etc/traefik/limits.yml:ro"]
+    ports: ["127.0.0.1:8080:8080", "127.0.0.1:8443:8443"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "traefik", "healthcheck", "--ping", "--ping.entrypoint=probe", "--entrypoints.probe.address=:8082"]
+
+  tempo:
+    image: fulfil-tempo:2.9.0
+    pull_policy: build
+    build: {context: infra, target: tempo}
+    user: "10001:10001"
+    mem_limit: 512m
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes: ["./infra/tempo.yml:/etc/tempo.yaml:ro", "traces:/var/tempo"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/probe/busybox", "wget", "-qO-", "http://127.0.0.1:3200/ready"]
+
+  collector:
+    image: fulfil-collector:0.140.0
+    pull_policy: build
+    build: {context: infra, target: collector}
+    user: "65532:65532"
+    mem_limit: 256m
+    command: ["--config=/etc/collector.yaml"]
+    volumes: ["./infra/collector.yml:/etc/collector.yaml:ro"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/busybox", "wget", "-qO-", "http://127.0.0.1:13133/"]
+
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    user: "65534:65534"
+    mem_limit: 384m
+    volumes: ["./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "metrics:/prometheus"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+
+  bootstrap:
+    image: fulfil-bootstrap:1.0.0
+    pull_policy: build
+    build: {context: infra, target: bootstrap}
+    user: "65534:65534"
+    mem_limit: 128m
+    depends_on:
+      consul: {condition: service_healthy}
+      registry: {condition: service_healthy}
+    volumes: ["./contracts/proto/fulfil/v1/envelope.proto:/envelope.proto:ro"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "test", "-f", "/tmp/seeded"]
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    user: "472:0"
+    mem_limit: 384m
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?run make up}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./infra/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/dashboard.json:/dashboards/fulfil.json:ro
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+
+volumes:
+  orders:
+  inventory:
+  payments:
+  mongo:
+  kafka:
+  consul:
+  traces:
+  metrics:
+  grafana:
