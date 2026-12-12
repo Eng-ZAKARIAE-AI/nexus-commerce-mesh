@@ -1,0 +1,33 @@
+name: Order service
+on:
+  pull_request:
+    paths:
+      - order-service/**
+      - contracts/proto/**
+      - .github/workflows/order-service.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Check Protobuf evolution against the PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/base"
+          git archive "$BASE_SHA" contracts/proto | tar -x -C "$RUNNER_TEMP/base"
+          npx --yes @bufbuild/buf@1.50.0 breaking contracts/proto --against "$RUNNER_TEMP/base/contracts/proto"
+      - run: mvn -B -ntp -f order-service/pom.xml verify -DfailIfNoTests=true

@@ -1,0 +1,4 @@
+**
+!contracts/proto/**
+!order-service/pom.xml
+!order-service/src/main/**
