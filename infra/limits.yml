@@ -1,0 +1,4 @@
+http:
+  middlewares:
+    limit:
+      rateLimit: {average: 200, burst: 100}

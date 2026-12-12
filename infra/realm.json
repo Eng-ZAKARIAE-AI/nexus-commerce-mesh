@@ -1,0 +1,31 @@
+{
+  "realm": "fulfil",
+  "enabled": true,
+  "sslRequired": "external",
+  "roles": {"realm": [{"name": "ROLE_CUSTOMER"}, {"name": "ROLE_ADMIN"}]},
+  "clients": [{
+    "clientId": "fulfil-web",
+    "publicClient": true,
+    "standardFlowEnabled": true,
+    "directAccessGrantsEnabled": false,
+    "redirectUris": ["http://localhost:4200/*", "http://localhost:8080/*", "https://localhost:8443/*"],
+    "webOrigins": ["http://localhost:4200", "http://localhost:8080", "https://localhost:8443"],
+    "attributes": {"pkce.code.challenge.method": "S256"}
+  }],
+  "users": [
+    {
+      "username": "customer", "enabled": true,
+      "firstName": "Demo", "lastName": "Customer",
+      "email": "customer@example.test", "emailVerified": true,
+      "realmRoles": ["ROLE_CUSTOMER"],
+      "credentials": [{"type": "password", "value": "${CUSTOMER_PASSWORD}", "temporary": false}]
+    },
+    {
+      "username": "admin", "enabled": true,
+      "firstName": "Demo", "lastName": "Admin",
+      "email": "admin@example.test", "emailVerified": true,
+      "realmRoles": ["ROLE_ADMIN"],
+      "credentials": [{"type": "password", "value": "${ADMIN_PASSWORD}", "temporary": false}]
+    }
+  ]
+}
