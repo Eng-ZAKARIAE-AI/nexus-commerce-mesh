@@ -112,7 +112,7 @@ def verify():
     for _ in range(36):
         catalog = set(api(CONSUL + "/catalog/services"))
         pending = []
-        for name in sorted(catalog | SERVICES.keys()):
+        for name in sorted(catalog | SERVICES.keys() | {"order-service"}):
             entries = api(f"{CONSUL}/health/service/{name}")
             if not entries or any(c["Status"] != "passing" for e in entries for c in e["Checks"]):
                 pending.append(name)

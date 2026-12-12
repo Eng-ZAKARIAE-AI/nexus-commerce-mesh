@@ -4,6 +4,13 @@
   "sslRequired": "external",
   "roles": {"realm": [{"name": "ROLE_CUSTOMER"}, {"name": "ROLE_ADMIN"}]},
   "clients": [{
+    "clientId": "order-service",
+    "secret": "${ORDER_CLIENT_SECRET}",
+    "serviceAccountsEnabled": true,
+    "standardFlowEnabled": false,
+    "directAccessGrantsEnabled": false,
+    "publicClient": false
+  }, {
     "clientId": "fulfil-web",
     "publicClient": true,
     "standardFlowEnabled": true,

@@ -1,0 +1,39 @@
+spring:
+  application.name: order-service
+  datasource:
+    username: orders
+    password: ${ORDERS_DB}
+    hikari:
+      maximum-pool-size: 24
+      connection-timeout: 2000
+  jackson.deserialization.fail-on-unknown-properties: true
+  mvc.problemdetails.enabled: true
+  task.scheduling.pool.size: 5
+  kafka:
+    consumer:
+      group-id: order
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+    listener.ack-mode: manual_immediate
+    listener.poll-timeout: 250ms
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 4000
+        delivery.timeout.ms: 10000
+management:
+  endpoints.web.exposure.include: health,prometheus
+  health.diskspace.enabled: false
+logging.pattern.level: "%5p [X-Correlation-ID=%X{traceId}]"
+fulfil:
+  consul: ${CONSUL_URL}
+  host: ${SERVICE_HOST:order-service}
+  client-secret: ${ORDER_CLIENT_SECRET}
+  issuer: ${JWT_ISSUER}
+  workers: true

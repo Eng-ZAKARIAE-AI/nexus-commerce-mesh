@@ -109,6 +109,7 @@ services:
       KC_HOSTNAME: http://localhost:8080
       KC_HEALTH_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
+      ORDER_CLIENT_SECRET: ${ORDER_CLIENT_SECRET:?run make secrets}
       CUSTOMER_PASSWORD: ${CUSTOMER_PASSWORD:?run make up}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?run make up}
     volumes: ["./infra/realm.json:/opt/keycloak/data/import/fulfil-realm.json:ro"]
@@ -186,6 +187,27 @@ services:
     healthcheck:
       <<: *health
       test: ["CMD", "test", "-f", "/tmp/seeded"]
+
+  order-service:
+    image: fulfil-order-service:1.0.0
+    pull_policy: build
+    build: {context: ., dockerfile: order-service/Dockerfile}
+    user: "10001:10001"
+    mem_limit: 768m
+    restart: on-failure:5
+    depends_on:
+      orders-db: {condition: service_healthy}
+      bootstrap: {condition: service_completed_successfully}
+      keycloak: {condition: service_healthy}
+      collector: {condition: service_healthy}
+    environment:
+      CONSUL_URL: http://consul:8500
+      ORDERS_DB: ${ORDERS_DB:?run make up}
+      ORDER_CLIENT_SECRET: ${ORDER_CLIENT_SECRET:?run make secrets}
+      JWT_ISSUER: http://localhost:8080/realms/fulfil
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health"]
 
   grafana:
     image: grafana/grafana:12.3.0
