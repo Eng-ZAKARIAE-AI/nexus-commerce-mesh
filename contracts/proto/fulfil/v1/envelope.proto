@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package fulfil.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "fulfil/contracts/gen/fulfil/v1;fulfilv1";
+option java_multiple_files = true;
+option java_package = "com.fulfil.contracts.v1";
+
+message Envelope {
+  string event_id = 1;
+  string aggregate_id = 2;
+  uint32 version = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  string traceparent = 5;
+  string saga_id = 6;
+  oneof payload {
+    OrderCreated order_created = 10;
+    OrderProgressed order_progressed = 11;
+    OrderConfirmed order_confirmed = 12;
+    OrderCancelled order_cancelled = 13;
+    SagaStuck saga_stuck = 14;
+    ReserveInventory reserve_inventory = 20;
+    ReleaseInventory release_inventory = 21;
+    InventoryReserved inventory_reserved = 22;
+    InventoryRejected inventory_rejected = 23;
+    InventoryReleased inventory_released = 24;
+    InventoryReleaseFailed inventory_release_failed = 25;
+    PaymentCompleted payment_completed = 30;
+    PaymentFailed payment_failed = 31;
+    ChaosChanged chaos_changed = 40;
+  }
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  PENDING = 1;
+  INVENTORY_RESERVED = 2;
+  PAYMENT_PENDING = 3;
+  PAYMENT_COMPLETED = 4;
+  CONFIRMED = 5;
+  COMPENSATING = 6;
+  CANCELLED_PAYMENT_FAILED = 7;
+  CANCELLED_OUT_OF_STOCK = 8;
+  COMPENSATION_FAILED = 9;
+}
+
+message Line {
+  string sku = 1;
+  uint32 quantity = 2;
+}
+
+message Transition {
+  Status status = 1;
+  google.protobuf.Timestamp at = 2;
+  optional string reason = 3;
+}
+
+message Order {
+  string customer_id = 1;
+  repeated Line items = 2;
+  int64 amount_minor = 3;
+  string currency = 4;
+  repeated Transition timeline = 5;
+}
+
+message OrderCreated { Order order = 1; }
+message OrderProgressed { Order order = 1; }
+message OrderConfirmed { Order order = 1; }
+message OrderCancelled { Order order = 1; }
+message SagaStuck { Order order = 1; uint32 attempts = 2; }
+
+message ReserveInventory { repeated Line items = 1; }
+message ReleaseInventory { uint32 attempt = 1; }
+message InventoryReserved { string reservation_id = 1; }
+message InventoryRejected { string sku = 1; }
+message InventoryReleased { uint32 attempt = 1; }
+message InventoryReleaseFailed { uint32 attempt = 1; string reason = 2; }
+message PaymentCompleted { string payment_id = 1; }
+message PaymentFailed { string reason = 1; }
+
+message ChaosChanged {
+  string actor_sub = 1;
+  double payment_force_fail = 2;
+  uint32 payment_latency_ms = 3;
+  uint32 inventory_latency_ms = 4;
+  bool reset = 5;
+}

@@ -1,0 +1,134 @@
+openapi: 3.0.3
+info: {title: Fulfil Web BFF, version: 1.0.0}
+security: [{jwt: []}]
+paths:
+  /api/orders:
+    $ref: './order.yaml#/paths/~1orders'
+  /api/catalog:
+    $ref: './inventory.yaml#/paths/~1catalog'
+  /api/admin/dlq:
+    $ref: './order.yaml#/paths/~1admin~1dlq'
+  /api/dashboard/orders:
+    get:
+      operationId: listOrders
+      description: Own orders or all for ROLE_ADMIN
+      responses:
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/View'}}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+  /api/dashboard/orders/{id}:
+    get:
+      operationId: dashboard
+      description: Owner or ROLE_ADMIN. Omit unavailable fields. Fail closed on unverifiable ownership.
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: './order.yaml#/components/schemas/Id'}}
+      responses:
+        '200':
+          description: Degraded iff missing is nonempty
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, degraded, missing]
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      order: {$ref: '#/components/schemas/View'}
+                      inventory: {$ref: './inventory.yaml#/components/schemas/Reservation'}
+                  degraded: {type: boolean}
+                  missing: {type: array, uniqueItems: true, items: {type: string, enum: [order, inventory]}}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+  /api/stream/orders:
+    get:
+      operationId: streamOrders
+      description: Own orders or all for ROLE_ADMIN. Bearer fetch. Heartbeat comment every 15s. Resume strictly after cursor.
+      parameters:
+        - {in: header, name: Last-Event-ID, schema: {type: string}}
+      responses:
+        '200':
+          description: Each order event has an opaque id and a JSON View in data
+          content:
+            text/event-stream:
+              schema: {type: string}
+              x-event-data: {$ref: '#/components/schemas/View'}
+        '410': {description: Cursor expired. Reconnect and refetch snapshot.}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+  /api/health/resilience:
+    get:
+      operationId: resilience
+      responses:
+        '200':
+          description: Independent breaker states
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [order-read, inventory, order-command, payment-health]
+                properties:
+                  order-read: {$ref: '#/components/schemas/Breaker'}
+                  inventory: {$ref: '#/components/schemas/Breaker'}
+                  order-command: {$ref: '#/components/schemas/Breaker'}
+                  payment-health: {$ref: '#/components/schemas/Breaker'}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+  /api/chaos:
+    put:
+      operationId: setChaos
+      description: ROLE_ADMIN only. Hidden in prod or when disabled. Audit actor and settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Chaos'}
+      responses:
+        '200':
+          description: Applied settings
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Chaos'}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+    delete:
+      operationId: resetChaos
+      description: ROLE_ADMIN only. Hidden in prod or when disabled. Audit and zero all injections.
+      responses:
+        '204': {description: Reset}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    jwt: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Breaker: {type: string, enum: [CLOSED, OPEN, HALF_OPEN]}
+    Delay: {type: integer, minimum: 0, maximum: 60000}
+    Chaos:
+      type: object
+      additionalProperties: false
+      required: [payment.forceFail, payment.latencyMs, inventory.latencyMs]
+      properties:
+        payment.forceFail: {type: number, minimum: 0, maximum: 1}
+        payment.latencyMs: {$ref: '#/components/schemas/Delay'}
+        inventory.latencyMs: {$ref: '#/components/schemas/Delay'}
+    View:
+      allOf:
+        - {$ref: './order.yaml#/components/schemas/Receipt'}
+        - {$ref: './order.yaml#/components/schemas/Money'}
+        - type: object
+          required: [items, status, timeline]
+          properties:
+            items: {$ref: './order.yaml#/components/schemas/Items'}
+            status: {$ref: '#/components/schemas/Status'}
+            timeline:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [status, at]
+                properties:
+                  status: {$ref: '#/components/schemas/Status'}
+                  at: {type: string, format: date-time}
+                  reason: {type: string}
+    Status:
+      type: string
+      enum: [PENDING, INVENTORY_RESERVED, PAYMENT_PENDING, PAYMENT_COMPLETED, CONFIRMED, COMPENSATING, CANCELLED_PAYMENT_FAILED, CANCELLED_OUT_OF_STOCK, COMPENSATION_FAILED]
