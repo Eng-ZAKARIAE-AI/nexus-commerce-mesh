@@ -1,0 +1,45 @@
+openapi: 3.0.3
+info: {title: Fulfil Inventory, version: 1.0.0}
+security: [{jwt: []}]
+paths:
+  /catalog:
+    get:
+      operationId: getCatalog
+      responses:
+        '200':
+          description: Current prices and available units
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - {$ref: './order.yaml#/components/schemas/Money'}
+                    - type: object
+                      required: [sku, available]
+                      properties:
+                        sku: {$ref: './order.yaml#/components/schemas/Sku'}
+                        available: {type: integer, minimum: 0}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+  /reservations/{id}:
+    get:
+      operationId: getReservation
+      description: Internal BFF identity only
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: './order.yaml#/components/schemas/Id'}}
+      responses:
+        '200':
+          description: Reservation by order ID
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reservation'}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    jwt: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Reservation:
+      type: object
+      required: [state]
+      properties:
+        state: {type: string, enum: [NONE, RESERVED, REJECTED, RELEASED]}

@@ -1,0 +1,49 @@
+openapi: 3.0.3
+info: {title: Fulfil Payments, version: 1.0.0}
+security: [{jwt: []}]
+paths:
+  /payments:
+    post:
+      operationId: authorizePayment
+      description: Order service identity only. Key equals sagaId. Replay stored decisions. Reject expired authorizations.
+      parameters:
+        - {in: header, name: Idempotency-Key, required: true, schema: {$ref: './order.yaml#/components/schemas/Id'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: './order.yaml#/components/schemas/Money'}
+                - type: object
+                  required: [orderId, version, expiresAt]
+                  properties:
+                    orderId: {$ref: './order.yaml#/components/schemas/Id'}
+                    version: {type: integer, minimum: 1}
+                    expiresAt: {type: string, format: date-time}
+      responses:
+        '200':
+          description: Durable outcome. Kafka drives saga completion.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Decision'}
+        '422': {description: Key reused with different body}
+        default: {$ref: './order.yaml#/components/responses/Problem'}
+  /health:
+    get:
+      operationId: paymentHealth
+      security: []
+      responses:
+        '200': {description: Ready}
+        '503': {description: Unavailable}
+components:
+  securitySchemes:
+    jwt: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Decision:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: {type: string, enum: [COMPLETED, FAILED]}
+        paymentId: {$ref: './order.yaml#/components/schemas/Id'}
+        reason: {type: string}
